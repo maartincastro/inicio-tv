@@ -1,0 +1,13 @@
+# Lo que se genera al compilar
+out/
+mando-mac/out/
+*.apk
+# Lo que no sale nunca del Mac (el guardián también lo para: seguridad/archivos-prohibidos.txt)
+*.jks
+*.keystore
+.tv-ip
+.env
+capturas/
+# El sistema y los editores
+.DS_Store
+.idea/

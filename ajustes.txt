@@ -1,0 +1,15 @@
+# Ajustes de la tele que dejamos cambiados: nombre, valor que queremos, valor original de fábrica.
+# Son de "settings global" salvo que el nombre lleve delante "secure:" o "system:".
+# Una sola lista para todo: ./tv la usa (estado, restaurar, deshacer) y build.sh la mete en el
+# inicio, que los reaplica solo al arrancar y al volver a él (issue #11). Ver docs/estado-original.md.
+tv_input_hdmi_edid_version 1 0
+tv_picture_video_game_mode 1 0
+tv_picture_advance_video_mpeg_nr 0 2
+tv_picture_video_di_film_mode 0 1
+tv_picture_video_flesh_tone 0 2
+window_animation_scale 0 1.0
+transition_animation_scale 0 1.0
+animator_duration_scale 0 1.0
+secure:screensaver_enabled 0 1
+secure:screensaver_activate_on_sleep 0 1
+system:screen_off_timeout 2147483647 300000

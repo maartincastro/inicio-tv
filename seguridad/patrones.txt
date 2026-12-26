@@ -1,0 +1,12 @@
+# Lo que nunca puede entrar en el repo. Una expresión regular (grep -E) por línea, con su motivo
+# tras " ## ". Cuando aparezca un tipo nuevo de fuga, se añade aquí y se apunta en aprendido.md.
+\b(10|127)\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b ## IP privada (red de casa)
+\b192\.168\.[0-9]{1,3}\.[0-9]{1,3}\b ## IP privada (red de casa)
+\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b ## IP privada (red de casa)
+[A-Za-z0-9._%+-]+@(gmail|hotmail|outlook|yahoo|icloud|proton(mail)?)\.[a-z.]+ ## email personal
+\b([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b ## dirección MAC (identifica un aparato)
+(ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,} ## token de GitHub
+sk-(ant-)?[A-Za-z0-9_-]{20,} ## clave de API
+AKIA[0-9A-Z]{16} ## clave de AWS
+-----BEGIN [A-Z ]*PRIVATE KEY----- ## clave privada
+(password|passwd|contraseña|wifi_?pass|psk)[[:space:]]*[:=][[:space:]]*[^[:space:]$]{4,} ## contraseña escrita

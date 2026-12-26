@@ -1,0 +1,4 @@
+# Textos exactos que parecen datos sensibles pero no lo son (grep -F). Uno por línea, con el motivo.
+# El motivo va en el comentario de encima: estas líneas se comparan tal cual.
+# Cadenas de "Range:" del menú de fábrica que parecen IPs o MACs:
+Range:

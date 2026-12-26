@@ -1,0 +1,3 @@
+#!/bin/bash
+# Guardián del mensaje: no deja guardar un commit cuyo mensaje lleve IPs, emails, claves u otros datos.
+exec seguridad/escanear --mensaje "$1"

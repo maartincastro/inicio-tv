@@ -1,0 +1,71 @@
+#!/bin/bash
+# Busca en el repo lo que no puede salir del Mac (seguridad/patrones.txt y archivos-prohibidos.txt).
+#   seguridad/escanear                 lo que va en el commit y su autor (lo usa el guardián)
+#   seguridad/escanear --mensaje F     el mensaje del commit, en el archivo F (guardián commit-msg)
+#   seguridad/escanear --todo          todos los archivos y todo el historial: contenido, nombres,
+#                                      mensajes y autores de cada commit (lo pasa también la CI)
+# Mira cualquier archivo que no sea binario (json, svg y xml incluidos) y los renombrados.
+cd "$(git rev-parse --show-toplevel)" || exit 2
+found=0 # lo ponen las comprobaciones; corren en este shell (entrada por redirección, nunca tubería)
+rules() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
+# Los archivos de reglas describen los patrones, no los contienen: se saltan.
+skip='^(seguridad/(patrones|archivos-prohibidos|permitidos)\.txt|seguridad/aprendido\.md)$'
+# Correo de autor permitido: solo el privado de GitHub, para que no salga ninguno personal.
+author_ok='^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$|^noreply@github\.com$'
+export ALLOWED; ALLOWED=$(rules seguridad/permitidos.txt)
+
+# Tapa los textos de permitidos.txt y deja el resto de la línea: una IP real al lado de un texto
+# permitido sigue saltando (antes se descartaba la línea entera).
+mask() {
+  awk 'BEGIN { n = split(ENVIRON["ALLOWED"], a, "\n") }
+       { for (i = 1; i <= n; i++) if (a[i] != "")
+           while ((p = index($0, a[i])) > 0) $0 = substr($0, 1, p - 1) "~" substr($0, p + length(a[i]))
+         print }'
+}
+check_text() { # $1 = descripción del sitio, stdin = texto
+  local text; text=$(mask)
+  while IFS= read -r line; do
+    re=${line%% ## *}; why=${line#* ## }
+    hits=$(printf '%s\n' "$text" | grep -nE -- "$re" | head -3)
+    [ -n "$hits" ] && { echo "✘ $why en $1:"; printf '%s\n' "$hits" | sed 's/^/    /' | cut -c1-140; found=1; }
+  done < <(rules seguridad/patrones.txt)
+}
+check_name() { # $1 = ruta: prohibida por nombre, o con un dato dentro del propio nombre
+  while IFS= read -r line; do
+    re=${line%% ## *}; why=${line#* ## }
+    printf '%s\n' "$1" | grep -qE -- "$re" && { echo "✘ $why: $1"; found=1; }
+  done < <(rules seguridad/archivos-prohibidos.txt)
+  check_text "el nombre «$1»" <<< "$1"
+}
+check_author() { # $1 = sitio, $2 = correo
+  [[ "$2" =~ $author_ok ]] || { echo "✘ correo de autor que no es el privado de GitHub en $1: $2"; found=1; }
+}
+is_text() { LC_ALL=C grep -Iq '' ; } # stdin: verdadero si no es binario (y no está vacío)
+
+if [ "${1:-}" = --todo ]; then
+  while IFS= read -r -d '' f; do
+    check_name "$f"; [[ "$f" =~ $skip ]] && continue
+    is_text < "$f" && check_text "$f" < "$f"
+  done < <(git ls-files -z)
+  # Todo el historial: cada versión de cada archivo que haya existido, con su mensaje y autor.
+  for c in $(git rev-list --all); do
+    check_text "el mensaje del commit ${c:0:7}" < <(git log -1 --format=%B "$c")
+    check_author "el commit ${c:0:7}" "$(git log -1 --format=%ae "$c")"
+    check_author "el commit ${c:0:7} (quien lo guardó)" "$(git log -1 --format=%ce "$c")"
+    while IFS= read -r -d '' f; do
+      check_name "$f"; [[ "$f" =~ $skip ]] && continue
+      git cat-file -e "$c:$f" 2>/dev/null || continue
+      git show "$c:$f" | is_text && check_text "commit ${c:0:7} $f" < <(git show "$c:$f")
+    done < <(git diff-tree --root -m --no-commit-id --name-only -r -z "$c")
+  done
+elif [ "${1:-}" = --mensaje ]; then
+  check_text "el mensaje del commit" < <(grep -v '^#' "$2")
+else
+  ident=$(git var GIT_AUTHOR_IDENT); ident=${ident#*<}; check_author "este commit" "${ident%%>*}"
+  while IFS= read -r -d '' f; do
+    check_name "$f"; [[ "$f" =~ $skip ]] && continue
+    git show ":$f" | is_text && check_text "$f" < <(git show ":$f")
+  done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+fi
+[ $found = 0 ] && echo "✔ nada que no deba salir" || {
+  echo "Corrígelo antes de guardar. Si es un falso positivo, añade el texto exacto a seguridad/permitidos.txt."; exit 1; }

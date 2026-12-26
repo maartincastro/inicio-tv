@@ -1,0 +1,22 @@
+name: Seguridad
+
+# En cada push, en cualquier rama: si alguien se salta el guardián del Mac, aquí se para.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  escanear:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # todo el historial, para revisar cada commit
+      - name: Pruebas del escáner
+        run: seguridad/probar
+      - name: Revisión completa (archivos, historial, mensajes y autores)
+        run: seguridad/escanear --todo

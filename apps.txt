@@ -1,0 +1,14 @@
+# Las apps del inicio, en orden; las que no estén instaladas no salen. Caben doce: el resto va a
+# «Apps». YouTube, Netflix, Movistar+ y Spotify van siempre delante (FAVOURITES en Home.java).
+com.netflix.ninja
+com.google.android.youtube.tv
+com.rblive.app
+com.spotify.tv.android
+com.kick.mobile
+tv.twitch.android.app
+tv.accedo.mitele_xdk
+com.dailymotion.dailymotion
+com.tcl.browser
+com.esaba.downloader
+octohide.vpn
+com.android.vending

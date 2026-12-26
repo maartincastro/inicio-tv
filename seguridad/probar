@@ -1,0 +1,50 @@
+#!/bin/bash
+# Prueba el escáner y los guardianes: crea un repo de usar y tirar, mete cada tipo de fuga y
+# comprueba que el commit se para (y que lo limpio sí pasa). Uso: seguridad/probar
+# Los datos de prueba se montan por trozos, para que este archivo no contenga ninguno entero.
+set -u
+src=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" || exit 1
+git init -q
+git config user.name prueba; git config user.email 1+prueba@users.noreply.github.com
+git config core.hooksPath .githooks
+mkdir -p seguridad .githooks
+cp "$src"/seguridad/{escanear,patrones.txt,archivos-prohibidos.txt,permitidos.txt} seguridad/
+cp "$src"/.githooks/{pre-commit,commit-msg} .githooks/
+git add -A; git commit -qm "base" >/dev/null || { echo "✘ el repo de prueba no arranca"; exit 1; }
+
+ip="192.168"".1.77"; ip10="10.0"".0.9"; mail="ana@""gmail.com"; mac="a4:5e:60"":c1:2b:3d"
+token="ghp_""abcdefghijklmnopqrstuvwx1234"; allowed=$(grep -vE '^[[:space:]]*(#|$)' seguridad/permitidos.txt | head -1)
+fails=0
+expect() { # $1 = bloquea|pasa, $2 = qué se prueba; el resto, la orden que intenta guardar
+  local want=$1 what=$2; shift 2
+  if "$@" >/dev/null 2>&1; then got=pasa; else got=bloquea; fi
+  if [ "$got" = "$want" ]; then echo "✔ $what: $got"; else echo "✘ $what: $got (esperaba que $want)"; fails=1; fi
+  git reset -q --hard HEAD 2>/dev/null; git clean -qfd
+}
+add() { printf '%s\n' "$2" > "$1"; git add -A; git commit -qm "$3"; }
+
+expect bloquea "IP en un .json"             add datos.json "{\"tele\": \"$ip\"}" "json"
+expect bloquea "correo en un .svg"          add logo.svg "<svg><!-- $mail --></svg>" "svg"
+expect bloquea "MAC en un .xml"             add red.xml "<mac>$mac</mac>" "xml"
+expect bloquea "token de GitHub"            add notas.txt "token $token" "token"
+expect bloquea "IP junto a un permitido"    add mezcla.md "ejemplo $allowed y la de casa $ip10" "mezcla"
+expect pasa    "solo el texto permitido"    add ejemplo.md "ejemplo $allowed" "permitido"
+expect bloquea "archivo prohibido (.jks)"   add key.jks "x" "clave"
+expect bloquea "IP en el nombre del archivo" add "tele-$ip.txt" "nada" "nombre"
+expect bloquea "IP en el mensaje del commit" add limpio.txt "nada" "conectar a $ip"
+expect bloquea "correo personal de autor"   env GIT_AUTHOR_EMAIL="$mail" bash -c "printf x > a.txt; git add -A; git commit -qm autor"
+expect pasa    "commit limpio"              add limpio.txt "nada que esconder" "limpio"
+
+# Renombrar y meter un dato a la vez (antes se escapaba: el commit solo miraba A, C y M).
+printf 'linea 1\nlinea 2\nlinea 3\nlinea 4\nlinea 5\n' > largo.txt; git add -A; git commit -qm largo
+expect bloquea "renombrado con una IP"      bash -c "git mv largo.txt otro.txt && printf '%s\n' '$ip' >> otro.txt && git add -A && git commit -qm renombre"
+
+# Lo que entra saltándose el guardián (--no-verify) lo encuentra la revisión completa de la CI.
+printf '%s\n' "$ip" > colado.txt; git add -A; git commit -q --no-verify -m colado
+expect bloquea "revisión completa encuentra lo colado" seguridad/escanear --todo
+git reset -q --hard HEAD~1
+expect pasa    "revisión completa de un repo limpio" seguridad/escanear --todo
+
+[ $fails = 0 ] && echo "Todas las pruebas del escáner pasan." || { echo "Alguna prueba falla."; exit 1; }

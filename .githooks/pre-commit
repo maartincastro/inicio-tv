@@ -1,0 +1,3 @@
+#!/bin/bash
+# Guardián: no deja guardar un commit con IPs, emails, claves u otros datos que no deben salir.
+exec seguridad/escanear

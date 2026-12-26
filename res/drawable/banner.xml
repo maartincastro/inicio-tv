@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Inicio's banner in the TV's lists: the input circles on the cable, ending in the memory ring. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#FF10141A" android:pathData="M0,0h320v180h-320z" />
+    <path android:strokeColor="#664F6BFF" android:strokeWidth="3" android:pathData="M64,90H256" />
+    <path android:fillColor="#FF1A2029" android:strokeColor="#FF4F6BFF" android:strokeWidth="4"
+        android:pathData="M64,64a26,26 0 1 1 0,52a26,26 0 1 1 0,-52z" />
+    <path android:fillColor="#FF1A2029" android:strokeColor="#FFF5C518" android:strokeWidth="4"
+        android:pathData="M128,64a26,26 0 1 1 0,52a26,26 0 1 1 0,-52z" />
+    <path android:fillColor="#FF1A2029" android:strokeColor="#FFA678FF" android:strokeWidth="4"
+        android:pathData="M192,64a26,26 0 1 1 0,52a26,26 0 1 1 0,-52z" />
+    <path android:fillColor="#FF1A2029" android:strokeColor="#3DFFFFFF" android:strokeWidth="4"
+        android:pathData="M256,64a26,26 0 1 1 0,52a26,26 0 1 1 0,-52z" />
+    <path android:strokeColor="#FF1ED760" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M256,64a26,26 0 1 1 -22.5,13" />
+</vector>

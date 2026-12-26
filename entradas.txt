@@ -1,0 +1,7 @@
+# Las entradas de la tele: el nombre con el que salen en el inicio, u «oculta» para quitarla.
+# Es lo de partida: lo que se cambie desde la tele (mantener OK sobre una entrada) se guarda allí.
+# Una por línea: el id de la entrada (./tv estado no lo muestra; adb shell dumpsys tv_input sí) y el nombre.
+com.mediatek.tvinput/.hdmi.HDMIInputService/HW3 PS5
+com.mediatek.tvinput/.composite.CompositeInputService/HW1 Wii
+com.mediatek.tvinput/.hdmi.HDMIInputService/HW4 USB-C
+com.mediatek.tvinput/.hdmi.HDMIInputService/HW2 oculta

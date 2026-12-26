@@ -1,0 +1,29 @@
+name: Compila
+
+# En cada push: que el inicio compile (sin firmar: la clave no sale del Mac) y que los scripts
+# no tengan errores de sintaxis. Lo que hace en la tele lo prueba ./tv test, que necesita la tele.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compila:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: SDK de Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+      - name: Compila
+        run: sh build.sh sin-firma
+      - name: Scripts
+        run: |
+          bash -n tv seguridad/escanear seguridad/probar .githooks/pre-commit .githooks/commit-msg
+          sh -n build.sh mando-mac/build.sh

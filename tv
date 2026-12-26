@@ -1,0 +1,346 @@
+#!/bin/bash
+# Control de la tele desde el Mac. Uso: ./tv <orden>   (./tv ayuda para la lista)
+# La IP de la tele va en el archivo .tv-ip (no se sube a git), o en TV_IP=1.2.3.4 ./tv estado
+set -u
+cd "$(dirname "$0")"
+
+IP=${TV_IP:-$(cat .tv-ip 2>/dev/null | tr -d '[:space:]')}
+[ -n "$IP" ] || { echo "Falta la IP de la tele: echo LA_IP_DE_LA_TELE > .tv-ip (está en Ajustes → Red e Internet)." >&2; exit 1; }
+TV=$IP:5555
+ME=dev.mrtin.inicio
+
+# Lo que desactivamos en la tele (ver docs/estado-original.md).
+DISABLED="com.miui.tv.analytics com.xiaomi.statistic com.google.android.feedback
+  com.google.android.tv.bugreportsender com.google.android.music com.google.android.play.games
+  com.google.android.videos com.google.android.leanbacklauncher com.google.android.leanbacklauncher.recommendations
+  com.google.android.tvrecommendations com.google.android.marvin.talkback com.android.printspooler
+  org.chromium.webview_shell com.mitv.tvhome.atv com.mitv.tvhome.mitvplus com.google.android.apps.mediashell
+  com.mitv.gallery com.mitv.videoplayer com.xiaomi.mimusic2 com.xiaomi.mitv.mediaexplorer
+  com.google.android.tvlauncher"
+
+# Ajustes ocultos: la lista vive en ajustes.txt (la comparte el inicio, que los reaplica solo).
+SETTINGS=$(grep -v '^[[:space:]]*#' ajustes.txt | grep -v '^[[:space:]]*$')
+
+# Los permisos del inicio: ajustes global y secure (modo juego, EDID…) y system (tiempo de apagado).
+grant() {
+  sh_tv pm grant $ME android.permission.WRITE_SECURE_SETTINGS
+  sh_tv cmd appops set $ME WRITE_SETTINGS allow
+}
+
+# "secure:nombre" → "secure nombre"; sin prefijo, "global nombre".
+ns_name() { case "$1" in *:*) echo "${1%%:*} ${1#*:}" ;; *) echo "global $1" ;; esac; }
+
+ok() { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+ko() { printf '  \033[31m✘\033[0m %s\n' "$*"; FAILED=1; }
+note() { printf '  \033[33m•\033[0m %s\n' "$*"; }
+sh_tv() { adb -s "$TV" shell "$@" </dev/null 2>/dev/null | tr -d '\r'; }
+
+connect() {
+  command -v adb >/dev/null || { echo "Falta adb: brew install --cask android-platform-tools" >&2; exit 1; }
+  adb connect "$TV" >/dev/null 2>&1
+  case "$(adb -s "$TV" get-state 2>&1)" in
+    device) ;;
+    *unauthorized*) echo "La tele pide permiso: acepta «Permitir depuración USB» en pantalla y repite." >&2; exit 1 ;;
+    *) echo "No llego a la tele. ¿Está encendida, en la misma red y con la Depuración USB activada?" >&2; exit 1 ;;
+  esac
+}
+
+latency() {
+  # El chip solo informa del retraso al cambiar el modo juego: lo apaga y lo enciende.
+  adb -s "$TV" logcat -c
+  sh_tv settings put global tv_picture_video_game_mode 0; sleep 1.5
+  sh_tv settings put global tv_picture_video_game_mode 1; sleep 2.5
+  adb -s "$TV" logcat -d | grep -oE "Game mode enable:[01], Get Frame latency:[0-9]+" | tail -2
+}
+
+cmd_estado() {
+  connect; FAILED=0
+  echo "Tele $(sh_tv getprop ro.product.model) · Android $(sh_tv getprop ro.build.version.release)"
+  echo "Inicio"
+  home=$(sh_tv cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1)
+  [ "${home%%/*}" = "$ME" ] && ok "pantalla de inicio: la nuestra ($(sh_tv dumpsys package $ME | grep -m1 versionName | sed 's/.*=//'))" \
+    || ko "pantalla de inicio: $home (esperaba $ME; prueba ./tv instalar)"
+  sh_tv dumpsys package $ME | grep -q "WRITE_SECURE_SETTINGS: granted=true" && ok "permiso del modo juego automático" \
+    || ko "falta el permiso del modo juego (./tv restaurar)"
+  sh_tv cmd appops get $ME WRITE_SETTINGS | grep -q allow && ok "permiso para reaplicar el tiempo de apagado" \
+    || ko "falta el permiso WRITE_SETTINGS del inicio (./tv restaurar)"
+  echo "Ajustes ocultos"
+  while read -r name want orig; do
+    have=$(sh_tv settings get $(ns_name "$name"))
+    # Game mode is always on, set by the home screen; the TV keeps it per input, so its value here
+    # only says what's on screen now (0 for a moment right after opening an input).
+    [ "$name" = tv_picture_video_game_mode ] && { note "modo juego ahora: $have (siempre activado: lo pone el inicio, también en apps y entradas)"; continue; }
+    [ "$have" = "$want" ] || { [ "$want" = 0 ] && [ "$have" = "0.0" ]; } && ok "$name = $have" || ko "$name = $have (debería ser $want)"
+  done <<< "$SETTINGS"
+  echo "Apps"
+  off=$(sh_tv pm list packages -d); missing=""
+  for p in $DISABLED; do echo "$off" | grep -qx "package:$p" || missing="$missing $p"; done
+  [ -z "$missing" ] && ok "las $(echo $DISABLED | wc -w | tr -d ' ') apps siguen desactivadas" || ko "reactivadas:$missing"
+  [ "$(sh_tv cmd appops get com.spotify.tv.android RUN_ANY_IN_BACKGROUND | grep -o 'ignore')" = ignore ] \
+    && ok "Spotify solo suena con la app abierta" || ko "Spotify puede sonar en segundo plano (./tv restaurar)"
+  echo "Recursos"
+  read -r total avail <<< "$(sh_tv cat /proc/meminfo | awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print t, a}')"
+  used=$(( 100 - avail * 100 / total )); msg="RAM usada $used % ($(( avail / 1024 )) MB libres)"
+  [ $used -lt 60 ] && ok "$msg" || { [ $used -lt 70 ] && note "$msg" || ko "$msg (./tv limpiar)"; }
+  disk=$(sh_tv df /data | tail -1 | awk '{print $5}'); note "almacenamiento usado $disk"
+  note "la Depuración USB está activada (si no vas a usar ./tv, desactívala en la tele)"
+  [ "$FAILED" = 0 ] && echo "Todo en orden." || echo "Hay cosas que revisar (arriba, en rojo)."
+}
+
+cmd_instalar() {
+  connect
+  sh build.sh || { echo "No compila." >&2; exit 1; }
+  out=$(adb -s "$TV" install -r out/inicio.apk 2>&1)
+  printf '%s\n' "$out" | grep -q '^Success' || { echo "No se pudo instalar: $(printf '%s\n' "$out" | tail -1)" >&2; exit 1; }
+  grant
+  sh_tv cmd package set-home-activity $ME/.Home >/dev/null # el inicio de la tele, sin preguntar
+  sh_tv input keyevent KEYCODE_HOME
+  sh_tv dumpsys package $ME | grep -q "WRITE_SECURE_SETTINGS: granted=true" && echo "Instalado, con su permiso." \
+    || { echo "Instalado, pero sin el permiso del modo juego." >&2; exit 1; }
+}
+
+# Pulsa una tecla como el mando: escribe en el receptor de infrarrojos (61 ms frente a ~900 de
+# input keyevent). $1 = código en hex: 67 arriba, 6c abajo, 69 izquierda, 6a derecha, 1c OK,
+# 9e atrás, 66 inicio, 8b menú.
+KEYFN='Z='"'"'\x00\x00\x00\x00\x00\x00\x00\x00'"'"'; S="$Z$Z"; k() { printf "$Z\\x01\\x00\\x$1\\x00\\x01\\x00\\x00\\x00$S$Z\\x01\\x00\\x$1\\x00\\x00\\x00\\x00\\x00$S" > /dev/input/event0; }'
+tecla() { sh_tv "$KEYFN; k $1"; sleep "${2:-0.5}"; }
+
+# Lo que el inicio cuenta de sí mismo (Home.dump): una línea por tarjeta,
+# «inicio-tile <tipo> <clave> x,y AnchoxAlto [abre|no-abre] [foco]».
+estado() { sh_tv dumpsys activity top | grep -E '^ *inicio-' | sed 's/^ *//'; }
+foco() { estado | awk '/ foco$/ {print $3}'; }
+delante() { sh_tv dumpsys activity activities | grep -m1 mResumedActivity | grep -q "$ME/"; }
+ventana() { sh_tv dumpsys window | grep -m1 mCurrentFocus; }
+
+cmd_test() {
+  connect; FAILED=0; n=0
+  prueba() { n=$((n + 1)); if eval "$2"; then ok "$1"; else ko "$1${3:+ ($3)}"; fi; }
+  crashes() { sh_tv logcat -b crash -d | grep -c "Process: $ME" || true; }
+  echo "Instalación"
+  cmd_instalar >/dev/null 2>&1; prueba "compila, se instala y tiene su permiso" '[ $? = 0 ]'
+  crash0=$(crashes)
+  home=$(sh_tv cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1)
+  prueba "es la pantalla de inicio de la tele" '[ "${home%%/*}" = $ME ]' "$home"
+  off=$(sh_tv pm list packages -d)
+  prueba "PatchWall y Mi TV+ siguen desactivados" \
+    'echo "$off" | grep -qx package:com.mitv.tvhome.atv && echo "$off" | grep -qx package:com.mitv.tvhome.mitvplus'
+
+  echo "Botón de inicio"
+  tecla 66 1
+  for _ in 1 2 3 4 5; do delante && break; sleep 1; done
+  prueba "el botón de inicio abre el nuestro" delante
+  tecla 9e 1; prueba "Atrás no saca del inicio" delante
+
+  echo "Lo que se ve"
+  st=$(estado)
+  prueba "cuenta su estado a los tests" '[ -n "$st" ]'
+  count() { printf '%s\n' "$st" | grep -c "^inicio-tile $1 " || true; }
+  prueba "entradas: $(count entrada) (de 1 a 4)" '[ $(count entrada) -ge 1 ] && [ $(count entrada) -le 4 ]'
+  prueba "apps: $(count app) (de 1 a 12)" '[ $(count app) -ge 1 ] && [ $(count app) -le 12 ]'
+  prueba "medidor de RAM" '[ $(count ram) = 1 ]'
+  for k in more settings brightness sleep network dev; do
+    prueba "icono $k" 'printf "%s\n" "$st" | grep -q "^inicio-tile icono $k "'
+  done
+  installed=$(sh_tv pm list packages)
+  bad=$(printf '%s\n' "$st" | awk '$2=="app" && $6!="abre" {print $3}')
+  prueba "cada app del inicio se puede abrir" '[ -z "$bad" ]' "$bad"
+  gone=$(for p in $(printf '%s\n' "$st" | awk '$2=="app" {print $3}'); do echo "$installed" | grep -qx "package:$p" || echo "$p"; done)
+  prueba "cada app del inicio está instalada" '[ -z "$gone" ]' "$gone"
+  # Ninguna tarjeta se sale de la pantalla ni pisa a otra.
+  overlap=$(printf '%s\n' "$st" | awk '/^inicio-tile/ { split($4, p, ","); split($5, s, "x");
+      x[NR]=p[1]; y[NR]=p[2]; w[NR]=s[1]; h[NR]=s[2]; k[NR]=$3 }
+    END { for (i in x) { if (x[i] < 0 || y[i] < 0 || x[i]+w[i] > 1920 || y[i]+h[i] > 1080) print k[i] " fuera";
+      for (j in x) if (i < j && x[i] < x[j]+w[j] && x[j] < x[i]+w[i] && y[i] < y[j]+h[j] && y[j] < y[i]+h[i]) print k[i] " pisa " k[j] } }')
+  prueba "ninguna tarjeta se sale ni pisa a otra" '[ -z "$overlap" ]' "$(echo $overlap)"
+  prueba "ajustes de la tele en su sitio (ningún aviso en </>)" 'printf "%s\n" "$st" | grep -qx "inicio-problemas 0"'
+
+  echo "Moverse con el mando"
+  # Dónde debería caer el foco desde la tarjeta $1 al pulsar hacia $2, según las posiciones:
+  # la más cercana en esa dirección, dentro de la misma fila o columna (por el centro).
+  espera() { printf '%s\n' "$st" | awk -v from="$1" -v dir="$2" -v kinds="$3" '
+    /^inicio-tile/ { split($4, p, ","); split($5, s, "x"); cx[$3]=p[1]+s[1]/2; cy[$3]=p[2]+s[2]/2; kind[$3]=$2 }
+    END { best=""; for (t in cx) { if (t == from || index(kinds, kind[t]) == 0) continue
+        dx = cx[t]-cx[from]; dy = cy[t]-cy[from]
+        if (dir=="der" && (dx <= 0 || dy*dy > 400)) continue
+        if (dir=="izq" && (dx >= 0 || dy*dy > 400)) continue
+        if (dir=="aba" && dy <= 0) continue
+        if (dir=="arr" && dy >= 0) continue
+        d = (dir=="der" || dir=="izq") ? dx*dx : dy*dy*4 + dx*dx
+        if (best == "" || d < bd) { best=t; bd=d } }
+      print best }'; }
+  mover() { # $1 tecla, $2 dirección, $3 tipos de tarjeta posibles, $4 descripción
+    local from; from=$(foco); want=$(espera "$from" "$2" "$3"); tecla "$1"; got=$(foco)
+    prueba "$4" '[ -n "$want" ] && [ "$got" = "$want" ]' "de $from esperaba $want y fue a $got"; }
+  first=$(printf '%s\n' "$st" | awk '$2=="app" {split($4,p,","); if (min=="" || p[2]<min) min=p[2]} END {print min}')
+  app1=$(printf '%s\n' "$st" | awk -v y="$first" '$2=="app" && $4 ~ ","y"$" {print $3; exit}')
+  # Empieza en la primera app y recorre la primera fila, baja, sube y va a las entradas.
+  while [ "$(foco)" != "$app1" ] && [ $n -lt 200 ]; do tecla 69 0.3; n=$((n + 1)); [ "$(foco)" = "$app1" ] && break
+    printf '%s\n' "$st" | awk -v k="$(foco)" '$3==k {print $2}' | grep -q app || tecla 6c 0.3; done
+  prueba "llega a la primera app" '[ "$(foco)" = "$app1" ]' "foco en $(foco)"
+  mover 6a der app "derecha: la app de al lado"
+  mover 6a der app "derecha otra vez"
+  mover 69 izq app "izquierda: vuelve"
+  [ $(count app) -gt 6 ] && { mover 6c aba app "abajo: la segunda fila"; mover 67 arr app "arriba: vuelve a la primera fila"; }
+  # Arriba desde cada app de la primera fila: siempre el círculo más cercano (entrada o RAM), también desde las de la
+  # derecha, que no tienen ninguna encima (Android, por su cuenta, se iba a los iconos de arriba).
+  for c in $(printf '%s\n' "$st" | awk -v y="$first" '$2=="app" && $4 ~ ","y"$" {split($4,p,","); print p[1], $3}' | sort -n | awk '{print $2}'); do
+    for _ in 1 2 3 4 5 6 7 8; do [ "$(foco)" = "$c" ] && break
+      [ "$(espera "$(foco)" der app)" = "$c" ] || printf '%s\n' "$st" | awk -v a="$(foco)" -v b="$c" '$3==a{split($4,p,",");x=p[1]} $3==b{split($4,q,",");y=q[1]} END{exit !(x<y)}' && tecla 6a 0.3 || tecla 69 0.3; done
+    mover 67 arr "entrada ram" "arriba desde $c: el círculo más cercano"
+    mover 6c aba app "y abajo: la app más cercana"
+  done
+  while [ "$(foco)" != "$app1" ] && [ $n -lt 400 ]; do n=$((n + 1)); tecla 69 0.3; done
+  mover 67 arr entrada "arriba desde la primera app: una entrada"
+  while printf '%s\n' "$st" | awk -v k="$(foco)" '$3==k {print $2}' | grep -q entrada; do
+    nxt=$(espera "$(foco)" der "entrada ram"); [ -z "$nxt" ] && break
+    mover 6a der "entrada ram" "derecha por las entradas"; [ "$(foco)" = ram ] && break; done
+  prueba "al final de las entradas está el medidor de RAM" '[ "$(foco)" = ram ]' "foco en $(foco)"
+
+  echo "Menús"
+  # El menú es otra ventana del inicio, con el mismo nombre: se distingue por su número.
+  tecla 6c 0.6; key=$(foco); base=$(ventana)
+  tecla 8b 1; w=$(ventana)
+  prueba "Menú sobre una app abre su menú" '[ "$w" != "$base" ] && echo "$w" | grep -q "$ME/"' "$w"
+  tecla 9e 1
+  prueba "Atrás lo cierra y el foco sigue en la misma app" '[ "$(ventana)" = "$base" ] && [ "$(foco)" = "$key" ]'
+  tecla 67 0.6; tecla 6a 0.4; base=$(ventana)
+  while [ "$(foco)" != settings ] && [ $n -lt 300 ]; do n=$((n + 1)); tecla 67 0.3; [ "$(foco)" = settings ] && break
+    case "$(foco)" in more|settings|brightness|sleep|network|dev) [ "$(foco)" = more ] && tecla 6a 0.3 || tecla 69 0.3 ;; esac; done
+  prueba "se llega a los iconos de arriba" '[ "$(foco)" = settings ]' "foco en $(foco)"
+  tecla 1c 1; w=$(ventana)
+  prueba "OK en Ajustes abre su menú" '[ "$w" != "$base" ] && echo "$w" | grep -q "$ME/"' "$w"
+  tecla 9e 1
+  prueba "Atrás lo cierra" '[ "$(ventana)" = "$base" ]'
+
+  echo "Ajustes de la tele"
+  sh_tv settings put global tv_picture_video_flesh_tone 2
+  sh_tv am start -a android.settings.SETTINGS >/dev/null; sleep 2; tecla 66 3
+  prueba "el inicio vuelve a poner los ajustes al volver (#11)" '[ "$(sh_tv settings get global tv_picture_video_flesh_tone)" = 0 ]'
+  prueba "modo juego activado en el inicio" '[ "$(sh_tv settings get global tv_picture_video_game_mode)" = 1 ]'
+
+  echo "Fluidez"
+  sh_tv dumpsys gfxinfo $ME reset >/dev/null
+  for k in 69 69 6a 6a 6a 69 6c 67 6a 69; do tecla $k 0.35; done; sleep 1
+  janky=$(sh_tv dumpsys gfxinfo $ME | awk -F'[(%]' '/Janky frames/ {print int($2); exit}')
+  p90=$(sh_tv dumpsys gfxinfo $ME | awk '/90th percentile/ {print int($3); exit}')
+  prueba "fotogramas lentos al moverse: ${janky:-?} % (máximo 40)" '[ -n "$janky" ] && [ "$janky" -le 40 ]'
+  prueba "percentil 90: ${p90:-?} ms (máximo 50)" '[ -n "$p90" ] && [ "$p90" -le 50 ]'
+  prueba "ningún cierre inesperado durante el test" '[ "$(crashes)" = "$crash0" ]'
+  tecla 66 0
+  [ "$FAILED" = 0 ] && echo "Todo pasa." || { echo "Algo falla (arriba, en rojo)."; exit 1; }
+}
+
+cmd_restaurar() {
+  connect
+  echo "Reaplicando los ajustes (sin tocar la imagen de cada entrada, que guarda la tele)…"
+  for p in $DISABLED; do sh_tv pm disable-user --user 0 "$p" >/dev/null; done
+  while read -r name want orig; do sh_tv settings put $(ns_name "$name") "$want"; done <<< "$SETTINGS"
+  sh_tv cmd appops set com.spotify.tv.android RUN_ANY_IN_BACKGROUND ignore
+  sh_tv cmd appops set com.spotify.tv.android RUN_IN_BACKGROUND ignore
+  grant
+  echo "Hecho. Comprobación:"; cmd_estado
+}
+
+cmd_latencia() {
+  connect
+  echo "Retraso de imagen según el chip (modo juego apagado → encendido):"
+  latency | sed 's/^/  /'
+  mfc=$(adb -s "$TV" logcat -d | grep -oE "MfcLevel = [0-9]+" | tail -1)
+  echo "  Chip de movimiento: ${mfc:-sin cambios recientes en el registro}"
+  echo "  Entrada en pantalla: $(sh_tv dumpsys tv_input | grep -A2 sessionStateMap | grep -o 'inputId: [^ ]*' | sed 's/.*\///' || true)"
+}
+
+cmd_limpiar() {
+  connect
+  before=$(sh_tv cat /proc/meminfo | awk '/MemAvailable/{print int($2/1024)}')
+  disk0=$(sh_tv df /data | tail -1 | awk '{print $5}')
+  sh_tv input keyevent KEYCODE_MEDIA_PAUSE
+  sh_tv am kill-all   # solo procesos en segundo plano: la VPN y los servicios activos siguen
+  sh_tv pm trim-caches 999G
+  sleep 2
+  after=$(sh_tv cat /proc/meminfo | awk '/MemAvailable/{print int($2/1024)}')
+  echo "RAM libre: $before → $after MB · almacenamiento usado: $disk0 → $(sh_tv df /data | tail -1 | awk '{print $5}')"
+}
+
+cmd_rendimiento() {
+  connect
+  sh_tv dumpsys window | grep -m1 mCurrentFocus | grep -q "$ME/" \
+    || { echo "Pon la tele en el inicio primero (este test mueve la selección por las tarjetas)." >&2; exit 1; }
+  sh_tv dumpsys gfxinfo $ME reset >/dev/null
+  for k in RIGHT RIGHT RIGHT DOWN LEFT LEFT UP UP RIGHT DOWN; do sh_tv input keyevent KEYCODE_DPAD_$k; sleep 0.4; done
+  sleep 2
+  echo "Moviéndose por el inicio:"; sh_tv dumpsys gfxinfo $ME | grep -E "Janky|50th|90th" | sed 's/^/  /'
+  sh_tv dumpsys gfxinfo $ME reset >/dev/null; sleep 10
+  echo "En reposo (10 s, con el fondo girando):"; sh_tv dumpsys gfxinfo $ME | grep -E "Janky|50th|90th" | sed 's/^/  /'
+  echo "Memoria del inicio: $(sh_tv dumpsys meminfo $ME | grep -m1 'TOTAL:' | awk '{print int($2/1024)}') MB"
+}
+
+cmd_captura() {
+  connect
+  mkdir -p capturas; f="capturas/$(date +%Y%m%d-%H%M%S).png"
+  sh_tv screencap -p /sdcard/tv-captura.png; adb -s "$TV" pull /sdcard/tv-captura.png "$f" >/dev/null; sh_tv rm /sdcard/tv-captura.png
+  [ -s "$f" ] && echo "$f" || { rm -f "$f"; echo "Captura vacía: con una entrada HDMI en pantalla la tele no deja capturar." >&2; exit 1; }
+}
+
+cmd_deshacer() {
+  connect
+  echo "Esto devuelve la tele a como estaba (docs/estado-original.md): reactiva apps y el inicio de"
+  echo "Android TV, quita este inicio, HDMI 1.4, sin modo juego, animaciones y Spotify como antes."
+  echo "Las apps desinstaladas (DixMax, SpainTV, MGSTV, MSAndroid) no vuelven. La imagen de cada"
+  echo "entrada se queda como esté (cámbiala desde el menú Imagen)."
+  printf "Escribe SI para continuar: "; read -r yes; [ "$yes" = SI ] || { echo "Cancelado."; exit 0; }
+  for p in $DISABLED; do sh_tv pm enable "$p" >/dev/null; done
+  while read -r name want orig; do sh_tv settings put $(ns_name "$name") "$orig"; done <<< "$SETTINGS"
+  sh_tv cmd appops set com.spotify.tv.android RUN_ANY_IN_BACKGROUND allow
+  sh_tv cmd appops set com.spotify.tv.android RUN_IN_BACKGROUND allow
+  adb -s "$TV" uninstall $ME >/dev/null; sh_tv input keyevent KEYCODE_HOME
+  echo "Hecho. Para volver a todo esto: ./tv instalar && ./tv restaurar"
+}
+
+cmd_seguridad() {
+  echo "Repositorio (archivos e historial)"
+  seguridad/escanear --todo | sed 's/^/  /'
+  connect; FAILED=0
+  echo "Tele"
+  [ "$(sh_tv settings get global adb_enabled)" = 1 ] && ko "Depuración USB activada: desactívala al terminar (Opciones para desarrolladores)"
+  acc=$(sh_tv settings get secure enabled_accessibility_services)
+  [ -z "$acc" ] || [ "$acc" = null ] && ok "ninguna app con permiso de Accesibilidad" || ko "con Accesibilidad (puede leer la pantalla y pulsar): $acc"
+  nl=$(sh_tv settings get secure enabled_notification_listeners)
+  [ -z "$nl" ] || [ "$nl" = null ] && ok "ninguna app leyendo notificaciones" || note "leen notificaciones: $nl"
+  # Apps instaladas desde un APK (no desde Play Store) que pueden instalar otras apps.
+  for pkg in $(sh_tv pm list packages -3 | sed 's/package://'); do
+    info=$(sh_tv dumpsys package "$pkg")
+    printf '%s\n' "$info" | grep -q "installerPackageName=com.android.vending" && continue
+    printf '%s\n' "$info" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES" \
+      && note "$pkg viene de un APK y puede instalar otras apps (revísala)"
+  done
+  [ "$FAILED" = 0 ] && echo "Tele sin problemas graves." || echo "Revisa lo marcado en rojo."
+}
+
+cmd_tareas() {
+  # Las issues abiertas del repo (el remoto "origin"), para empezar sabiendo qué hay pendiente.
+  repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
+  [ -n "$repo" ] || { echo "No encuentro el repo (remoto «origin»)." >&2; exit 1; }
+  gh issue list -R "$repo" --state open --limit 50
+}
+
+cmd_ayuda() {
+  cat <<'EOF'
+./tv estado       chequeo completo de la tele (empieza siempre por aquí)
+./tv tareas       issues abiertas (toda tarea pasa por una issue)
+./tv instalar     compila el inicio, lo instala y le da su permiso
+./tv test         instala y prueba el inicio en la tele: tarjetas, foco, menús, ajustes, fluidez
+./tv restaurar    vuelve a aplicar todos los ajustes (tras un reseteo o una actualización)
+./tv latencia     retraso de imagen según el chip y nivel del chip de movimiento
+./tv limpiar      libera RAM y vacía cachés (sin tocar cuentas ni la VPN)
+./tv rendimiento  mide la fluidez del inicio (mueve la selección: úsalo con la tele en el inicio)
+./tv captura      captura de pantalla en capturas/
+./tv seguridad    busca datos que no deben salir (IP, claves…) y audita la tele
+./tv deshacer     devuelve la tele al estado original (pide confirmación)
+EOF
+}
+
+case "${1:-ayuda}" in
+  estado|tareas|instalar|test|restaurar|latencia|limpiar|rendimiento|captura|seguridad|deshacer|ayuda) "cmd_$1" ;;
+  *) cmd_ayuda; exit 1 ;;
+esac

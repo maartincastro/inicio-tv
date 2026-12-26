@@ -1,0 +1,6 @@
+# Nombres de archivo que nunca se suben (patrón de grep -E sobre la ruta).
+\.jks$ ## clave de firma del inicio: sin ella no se puede actualizar en la tele
+\.keystore$ ## clave de firma
+^\.tv-ip$ ## IP de la tele
+\.env$ ## variables con secretos
+(^|/)capturas/ ## capturas de la tele (pueden mostrar cuentas)

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Inicio: the home screen of this Xiaomi Mi TV P1 (Android TV 9). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.mrtin.inicio" android:versionCode="1" android:versionName="2.0.0">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <!-- The network icon: Wi-Fi bars, a cable or nothing. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- The app menu: Uninstall opens Android's prompt, Close ends an app's background processes
+         (so does OK on the memory gauge). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- The TV settings it keeps (game mode, EDID, ajustes.txt, the sleep timer). ./tv grants both:
+         pm grant for the first, appops for the second. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application android:label="Inicio" android:allowBackup="false" android:banner="@drawable/banner"
+        android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name=".Home" android:exported="true"
+            android:launchMode="singleTask" android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true" android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode|locale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
